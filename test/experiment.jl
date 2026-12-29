@@ -125,6 +125,21 @@ include(joinpath(@__DIR__, "..", "examples", "seeded_cpu", "run.jl"))
                 model_step = SeededCPU.rate_step, loss_fn = SeededCPU.loss)
             @test all(iszero, weights)
 
+            # A directory can exist and pass mkpath but reject mktemp. Unix mode
+            # bits enforce this case for unprivileged users on the Linux CI host.
+            if Sys.isunix() && Base.Libc.getuid() != 0
+                readonly = mkdir(joinpath(dir, "readonly"))
+                try
+                    chmod(readonly, 0o555)
+                    @test_throws SystemError run_experiment(config("output_dir" => "readonly");
+                        load_data = SeededCPU.load_pulses, init_model = (_, _) -> (; weights),
+                        model_step = SeededCPU.rate_step, loss_fn = SeededCPU.loss)
+                    @test all(iszero, weights)
+                finally
+                    chmod(readonly, 0o755)
+                end
+            end
+
             # The first two training targets are 1. Only the third window loses
             # its gradient, even though every forward loss is a finite scalar.
             disconnected(out, y) = only(y) == 0 ? 0f0 : SeededCPU.loss(out, y)
