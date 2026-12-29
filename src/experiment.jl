@@ -117,7 +117,8 @@ function _write_scores(dir, history)
 end
 
 """
-    run_experiment(path; load_data, init_model, model_step, loss_fn, on_checkpoint=nothing)
+    run_experiment(path; load_data, init_model, model_step, loss_fn, on_checkpoint=nothing,
+                   checkpoint_id=nothing, stop_after=nothing, resume=false)
 
 Run a version-1 TOML experiment on CPU. `load_data(path)` supplies sessions
 with unique string IDs (`id`), a `split` and ordered `batches` of SpikeBatch.
@@ -132,12 +133,34 @@ Cycle the training sessions in order. At each evaluation interval and at the
 last update, call `on_checkpoint(snapshot)` if supplied, with detached copies
 of the model and TrainingState plus the update count and frozen scores.
 Return the trained model, last state and score history including update zero.
+
+For a readout whose only mutable parameters are its weights, set
+`checkpoint_id` to a versioned identity for the callbacks. Change this ID
+when their semantics change. This enables atomic checkpoints at evaluations
+and at an optional absolute `stop_after` update. Pass `resume=true` with the
+same configuration to continue from the last committed update.
 """
 function run_experiment(path::AbstractString; load_data, init_model, model_step, loss_fn,
-                        on_checkpoint = nothing)
+                        on_checkpoint = nothing, checkpoint_id = nothing,
+                        stop_after = nothing, resume::Bool = false)
     cfg = _experiment_config(path)
-    train, heldout = _experiment_batches(load_data(cfg["data"]), cfg)
-    model = init_model(cfg["model"], Xoshiro(cfg["seed"]))
+    limit = something(stop_after, cfg["updates"])
+    limit isa Int && 1 <= limit <= cfg["updates"] || throw(ArgumentError("invalid stop_after"))
+    checkpoint = joinpath(cfg["output_dir"], "checkpoint.toml")
+    if checkpoint_id !== nothing
+        checkpoint_id isa String && !isempty(strip(checkpoint_id)) ||
+            throw(ArgumentError("expected a versioned checkpoint_id"))
+        if ispath(checkpoint) && (!isfile(checkpoint) || samefile(checkpoint, path) ||
+                                   samefile(checkpoint, cfg["data"]))
+            throw(ArgumentError("invalid checkpoint destination: $checkpoint"))
+        end
+    elseif resume || stop_after !== nothing
+        throw(ArgumentError("resume and stop_after require a checkpoint_id"))
+    end
+    sessions = collect(load_data(cfg["data"]))
+    train, heldout = _experiment_batches(sessions, cfg)
+    rng = Xoshiro(cfg["seed"])
+    model = init_model(cfg["model"], rng)
     weights = _weights(model)
     weights isa Matrix{Float32} && !isempty(weights) && all(isfinite, weights) ||
         throw(ArgumentError("expected a finite, nonempty Float32 weight matrix"))
@@ -177,14 +200,25 @@ function run_experiment(path::AbstractString; load_data, init_model, model_step,
         copyto!(w, candidate)
     end
     state = nothing
-    for updates in 1:cfg["updates"]
+    completed = 0
+    manifest = checkpoint_id === nothing ? nothing :
+        _run_manifest(cfg, sessions, weights, rng, checkpoint_id)
+    if resume
+        completed, state, history = _restore_checkpoint!(
+            checkpoint, manifest, weights, first(history), length(heldout) * size(weights, 1), limit)
+    end
+    for updates in (completed + 1):limit
         state = step(model, train[mod1(updates, length(train))], state, optimizer)
-        if updates % cfg["eval_interval"] == 0 || updates == cfg["updates"]
+        evaluate = updates % cfg["eval_interval"] == 0 || updates == cfg["updates"]
+        if evaluate
             scores = score_frozen(model, heldout, model_step, loss_fn)
             push!(history, (; updates, scores...))
-            if on_checkpoint !== nothing
-                on_checkpoint(deepcopy((; updates, model, state, scores)))
-            end
+        end
+        if manifest !== nothing && (evaluate || updates == limit)
+            _save_checkpoint(checkpoint, manifest, updates, weights, state, history)
+        end
+        if evaluate && on_checkpoint !== nothing
+            on_checkpoint(deepcopy((; updates, model, state, scores)))
         end
     end
     _write_scores(cfg["output_dir"], history)

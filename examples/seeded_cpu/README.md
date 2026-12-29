@@ -7,7 +7,7 @@ julia --startup-file=no --threads=1 --project=. examples/seeded_cpu/run.jl examp
 ```
 
 The command prints the baseline, final scores and Float32 readout weights.
-It replaces `results/metrics.tsv` after a successful run. The data and output
+A fresh run replaces `results/checkpoint.toml` and publishes `results/metrics.tsv` on success. The data and output
 paths resolve relative to the configuration file. Change `output_dir` to keep
 multiple runs.
 
@@ -40,9 +40,44 @@ sessions. The two test windows form a third session.
   `score_frozen` calls only the forward step and loss on a private model copy.
 - Pass `on_checkpoint = snapshot -> ...` to `run_fixture` or `run_experiment` to
   inspect a detached snapshot after each post-update score. Snapshot fields
-  are `updates`, `model`, `state` and `scores`. Persistence and resume belong to #51.
+  are `updates`, `model`, `state` and `scores`.
 
-The regression tests require exact repeatability of scores and final weights
-in the same Julia environment. This tiny synthetic task checks the runner
-and its callbacks. Larger datasets, learning quality and cross-runtime
-reproducibility require separate evaluation.
+## Stop, inspect and resume
+
+Keep the configured budget at 12. The following commands start a fresh run,
+stop after update 5, display the checkpoint, and continue through update 12.
+
+```sh
+julia --startup-file=no --threads=1 --project=. examples/seeded_cpu/run.jl examples/seeded_cpu/config.toml --stop-after 5
+julia --startup-file=no --project=. -e 'using TOML; TOML.print(TOML.parsefile("examples/seeded_cpu/results/checkpoint.toml"))'
+julia --startup-file=no --threads=1 --project=. examples/seeded_cpu/run.jl examples/seeded_cpu/config.toml --resume
+```
+
+The TOML file is both the checkpoint and the readable run manifest. Inspect
+`updates`, `next_window` and the one-based `manifest.cycle`. After update 5
+the next window is the second in session `left`, with `reset = false`. Its
+starting trace is `[1.25, 0.0]`. The weights and eligibility gradient use
+Julia column-major order and the dimensions in `manifest.shape`. Plain SGD
+has only the configured learning rate. The runner rebuilds the private
+Xoshiro from the seed and checks its post-initialization state. No more
+random numbers are drawn during training.
+
+The runner writes a temporary file beside the checkpoint and renames it
+after closing it. This happens after each scheduled score, before the
+snapshot callback, and at the requested stop even between evaluations.
+An off-schedule stop adds no score. Resume validates the checksum, format,
+resolved configuration (including paths), source revision, environment,
+callback identity, initial weights and data hashes before restoring state.
+It starts at the next update and regenerates the TSV from checkpoint history.
+Resuming a completed run adds no updates or scores. Use a separate output
+directory for each writer. The checksum detects accidental damage only.
+
+For custom `run_experiment` calls, opt in with a versioned `checkpoint_id`
+for the loader, initializer, step and loss. Bump it whenever their behavior
+changes. Version 1 assumes a stateless readout apart from its weights,
+fixed session order and no hidden callback state. Use the same clean Git
+checkout and Julia environment. Outside a checkout the revision is recorded
+as `unknown`. The fixture requires exact equality (`atol = rtol = 0`) of
+weights and scores and identical batch order and counters. This test covers
+tiny CPU training only. It provides no inference export, model release,
+hardware validation or cross-runtime guarantee.

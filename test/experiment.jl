@@ -3,6 +3,8 @@
 using TOML
 include(joinpath(@__DIR__, "..", "examples", "seeded_cpu", "run.jl"))
 
+include("checkpoint.jl")
+
 @testset "Seeded CPU experiment" begin
     fixture = joinpath(@__DIR__, "..", "examples", "seeded_cpu")
     mktempdir() do dir
@@ -71,6 +73,8 @@ include(joinpath(@__DIR__, "..", "examples", "seeded_cpu", "run.jl"))
             reset = SeededCPU.run_fixture(config("updates" => 2, "reset_policy" => "batch"))
             @test reset.state.traces.traces.pre == Float32[1.75, 0.5]
         end
+
+        check_resume(config, dir)
 
         @testset "one hand-computed e-prop update" begin
             model = (weights = zeros(Float32, 1, 2),)

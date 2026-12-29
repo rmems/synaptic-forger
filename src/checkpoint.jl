@@ -1,0 +1,116 @@
+# SPDX-License-Identifier: MIT OR Apache-2.0
+
+# Version 1 is specific to a stateless Float32 readout, plain SGD and e-prop.
+# The TOML manifest and the mutable state share one atomic commit point.
+_digest(data) = bytes2hex(sha256(data))
+_file_digest(path) = open(_digest, path)
+
+function _source_revision()
+    root = dirname(@__DIR__)
+    ispath(joinpath(root, ".git")) && Sys.which("git") !== nothing || return "unknown"
+    return readchomp(`git -C $root rev-parse HEAD`)
+end
+
+function _split_digest(sessions, split)
+    io = IOBuffer()
+    for session in sessions
+        session.split == split || continue
+        for (i, batch) in enumerate(session.batches)
+            show(io, (session.id, i, batch.spikes, batch.times, batch.targets))
+            println(io)
+        end
+    end
+    return _digest(take!(io))
+end
+
+function _run_manifest(cfg, sessions, weights, rng, checkpoint_id)
+    cycle = [Dict("session" => s.id, "window" => i,
+                  "reset" => i == 1 || cfg["reset_policy"] == "batch")
+             for s in sessions if s.split == cfg["train_split"]
+             for i in 1:length(s.batches)]
+    return Dict{String,Any}(
+        "config" => cfg, "callbacks" => checkpoint_id,
+        "julia" => string(VERSION), "platform" => Sys.MACHINE, "threads" => Threads.nthreads(),
+        "source_revision" => _source_revision(), "zygote" => string(pkgversion(Zygote)),
+        "blas_threads" => BLAS.get_num_threads(),
+        "dataset_sha256" => _file_digest(cfg["data"]),
+        "train_sha256" => _split_digest(sessions, cfg["train_split"]),
+        "heldout_sha256" => _split_digest(sessions, cfg["heldout_split"]),
+        "shape" => collect(size(weights)), "initial_weights_sha256" => _digest(reinterpret(UInt8, vec(weights))),
+        "optimizer" => "sgd-v1", "rule" => "eprop-v1", "cycle" => cycle,
+        # Initialization is the only RNG consumer. Recreating it on resume
+        # must reproduce all five words before we accept the saved weights.
+        "xoshiro_after_init" => string.(collect(getstate(rng))))
+end
+
+function _save_checkpoint(path, manifest, updates, weights, state, history)
+    isfinite(state.loss) || throw(ArgumentError("nonfinite checkpoint loss"))
+    doc = Dict{String,Any}(
+        "version" => 1, "manifest" => manifest, "updates" => updates,
+        "next_window" => mod(updates, length(manifest["cycle"])) + 1,
+        "weights" => vec(weights), "loss" => state.loss,
+        "pre" => state.traces.traces.pre, "eligibility" => vec(state.gradients),
+        "history" => [Dict(string(k) => v for (k, v) in pairs(row)) for row in history])
+    payload = sprint(io -> TOML.print(io, doc; sorted = true))
+    mktemp(dirname(path)) do temp, io
+        println(io, "# sha256 ", _digest(payload))
+        write(io, payload)
+        close(io)
+        Base.rename(temp, path)
+    end
+end
+
+function _checkpoint_vector(doc, key, n)
+    data = get(doc, key, nothing)
+    data isa Vector{Float64} && length(data) == n && all(x -> isfinite(Float32(x)), data) ||
+        throw(ArgumentError("invalid checkpoint $key"))
+    return Float32.(data)
+end
+
+function _checkpoint_history(rows, cfg, completed, baseline, max_spikes)
+    rows isa Vector || throw(ArgumentError("missing checkpoint history"))
+    interval = cfg["eval_interval"]
+    expected = 0:interval:completed
+    final_partial = completed == cfg["updates"] && last(expected) != completed
+    length(rows) == length(expected) + final_partial ||
+        throw(ArgumentError("incomplete checkpoint history"))
+    history = typeof(baseline)[]
+    for (i, row) in enumerate(rows)
+        step = i <= length(expected) ? expected[i] : completed
+        row isa AbstractDict && get(row, "updates", nothing) === step &&
+            get(row, "loss", nothing) isa Float64 && isfinite(row["loss"]) &&
+            get(row, "accuracy", nothing) isa Float64 && 0 <= row["accuracy"] <= 1 &&
+            get(row, "spikes", nothing) isa Int && 0 <= row["spikes"] <= max_spikes ||
+            throw(ArgumentError("invalid checkpoint score at update $step"))
+        push!(history, (; updates=step, loss=row["loss"], accuracy=row["accuracy"], spikes=row["spikes"]))
+    end
+    first(history) == baseline || throw(ArgumentError("incompatible checkpoint baseline"))
+    return history
+end
+
+function _restore_checkpoint!(path, manifest, weights, baseline, max_spikes, limit)
+    isfile(path) || throw(ArgumentError("missing checkpoint: $path"))
+    header, payload = open(path) do io
+        readline(io), read(io, String)
+    end
+    header == "# sha256 " * _digest(payload) || throw(ArgumentError("checkpoint checksum mismatch"))
+    doc = TOML.tryparse(payload)
+    doc isa AbstractDict || throw(ArgumentError("invalid checkpoint TOML"))
+    get(doc, "version", nothing) === 1 || throw(ArgumentError("unsupported checkpoint version"))
+    get(doc, "manifest", nothing) == manifest || throw(ArgumentError("incompatible run manifest"))
+    completed = get(doc, "updates", nothing)
+    completed isa Int && 1 <= completed <= limit &&
+        get(doc, "next_window", nothing) === mod(completed, length(manifest["cycle"])) + 1 ||
+        throw(ArgumentError("invalid checkpoint cursor"))
+    restored = _checkpoint_vector(doc, "weights", length(weights))
+    pre = _checkpoint_vector(doc, "pre", size(weights, 2))
+    gradients = reshape(_checkpoint_vector(doc, "eligibility", length(weights)), size(weights))
+    loss = get(doc, "loss", nothing)
+    loss isa Float64 && isfinite(Float32(loss)) || throw(ArgumentError("invalid checkpoint loss"))
+    traces = TraceBatch((; pre, eligibility=gradients, rule=:eprop))
+    state = TrainingState(; traces, gradients, loss=Float32(loss))
+    history = _checkpoint_history(get(doc, "history", nothing), manifest["config"], completed,
+                                  baseline, max_spikes)
+    copyto!(weights, restored)
+    return completed, state, history
+end
