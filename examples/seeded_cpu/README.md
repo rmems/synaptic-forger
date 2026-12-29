@@ -68,7 +68,12 @@ snapshot callback, and at the requested stop even between evaluations.
 An off-schedule stop adds no score. Resume validates the checksum, format,
 resolved configuration (including paths), source revision, environment,
 callback identity, initial weights and data hashes before restoring state.
-It starts at the next update and regenerates the TSV from checkpoint history.
+The manifest pins the active Julia environment's resolved manifest bytes and
+each BLAS library's build, interface and operation routing. Use the same
+instantiated environment for both commands. Even a formatting change to
+the dependency manifest invalidates the checkpoint. Earlier checkpoints
+without these fields require a fresh run.
+Resume starts at the next update and regenerates the TSV from checkpoint history.
 Resuming a completed run adds no updates or scores. Use a separate output
 directory for each writer. The checksum detects accidental damage only.
 

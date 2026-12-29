@@ -8,6 +8,7 @@ authors = ["Raul Montoya Cardenas <montoyaraul34@gmail.com>"]
 # https://github.com/rmems/synaptic-forger
 
 [deps]
+Libdl = "8f399da3-3557-5675-b5ff-fb832c97cbdb"
 LinearAlgebra = "37e2e46d-f89d-539d-b4ee-838fcccc9c8e"
 MLUtils = "f1d291b0-491e-4a28-83b9-f70985020b54"
 Printf = "de0858da-6303-5e67-8744-51eddeeeb8d7"
@@ -27,6 +28,7 @@ test = ["Test", "JSON3"]
 [compat]
 julia = "1.12"
 JSON3 = "1"
+Libdl = "1"
 Random = "1"
 SHA = "0.7"
 TOML = "1"

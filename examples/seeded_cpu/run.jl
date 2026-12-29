@@ -33,9 +33,10 @@ end
 # Signed targets put the spike threshold at zero.
 loss(output, targets) = sum(abs2, output.logits .- (2f0 .* targets .- 1f0))
 
-function run_fixture(path; kwargs...)
+function run_fixture(path; on_checkpoint = nothing, stop_after = nothing, resume = false)
     run_experiment(path; load_data = load_pulses, init_model = init_readout,
-                   model_step = rate_step, loss_fn = loss, checkpoint_id = "pulse-readout-v1", kwargs...)
+                   model_step = rate_step, loss_fn = loss, checkpoint_id = "pulse-readout-v1",
+                   on_checkpoint, stop_after, resume)
 end
 
 function main(args)

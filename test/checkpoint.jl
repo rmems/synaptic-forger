@@ -65,6 +65,67 @@ function check_resume(config, dir)
         @test_throws ArgumentError SeededCPU.run_fixture(path; stop_after = 13)
     end
 
+    @testset "scheduled checkpoint precedes callback interruption" begin
+        full = SeededCPU.run_fixture(path)
+        expected = read(checkpoint)
+        full_metrics = read(metrics)
+        rm(checkpoint)
+        rm(metrics)
+        interrupt(s) = error("interrupted at update $(s.updates)")
+        @test_throws "interrupted at update 5" SeededCPU.run_fixture(path; on_checkpoint = interrupt)
+        @test TOML.parsefile(checkpoint)["updates"] == 5
+        @test !isfile(metrics)
+        resumed = SeededCPU.run_fixture(path; resume = true)
+        @test resumed.history == full.history
+        @test resumed.model.weights == full.model.weights
+        @test read(checkpoint) == expected
+        @test read(metrics) == full_metrics
+    end
+
+    @testset "fixed callbacks and ordered single-pass batches" begin
+        @test_throws MethodError SeededCPU.run_fixture(path; model_step = SeededCPU.rate_step)
+        @test_throws MethodError SeededCPU.run_fixture(path; loss_fn = SeededCPU.loss)
+        @test_throws MethodError SeededCPU.run_fixture(path; checkpoint_id = "other")
+        full = SeededCPU.run_fixture(path)
+        expected = read(checkpoint)
+        function stream(p)
+            # The filter has no length. The underlying stream can only be consumed once.
+            [(; s.id, s.split, batches = Iterators.filter(_ -> true, Iterators.Stateful(s.batches)))
+             for s in SeededCPU.load_pulses(p)]
+        end
+        streamed(; kwargs...) = run_experiment(path; load_data = stream,
+            init_model = SeededCPU.init_readout, model_step = SeededCPU.rate_step,
+            loss_fn = SeededCPU.loss, checkpoint_id = "pulse-readout-v1", kwargs...)
+        streamed(; stop_after = 5)
+        @test streamed(; resume = true).history == full.history
+        @test read(checkpoint) == expected
+    end
+
+    @testset "active numerical environment" begin
+        SeededCPU.run_fixture(path; stop_after = 5)
+        manifest = TOML.parsefile(checkpoint)["manifest"]
+        @test !isempty(manifest["blas"])
+        @test manifest["blas"][1]["library"] == basename(first(BLAS.get_config().loaded_libs).libname)
+        @test length(manifest["blas"][1]["build_sha256"]) == 64
+        project = Base.active_project()
+        resolved = Base.project_file_manifest_path(project)
+        @test manifest["manifest_sha256"] == bytes2hex(open(sha256, resolved))
+        mktempdir() do env
+            other = joinpath(env, "Project.toml")
+            cp(project, other)
+            # An alternate active manifest must be checked even with Zygote already loaded.
+            write(joinpath(env, "Manifest.toml"), read(resolved), "
+# different resolution file
+")
+            try
+                Base.set_active_project(other)
+                @test_throws "incompatible run manifest" SeededCPU.run_fixture(path; resume = true)
+            finally
+                Base.set_active_project(project)
+            end
+        end
+    end
+
     @testset "reject damaged or incompatible checkpoints before an update" begin
         SeededCPU.run_fixture(path; stop_after = 5)
         original = read(checkpoint, String)
@@ -77,6 +138,8 @@ function check_resume(config, dir)
         # Also exercise schema checks with a valid digest.
         for change in (d -> d["version"] = 2, d -> delete!(d, "pre"),
                        d -> d["next_window"] = 1, d -> d["weights"] = [Inf, 0.0],
+                       d -> d["history"][2]["accuracy"] = 0.25, d -> d["pre"][1] = -1.25,
+                       d -> d["manifest"]["blas"][1]["build_sha256"] = repeat("0", 64),
                        d -> pop!(d["history"]), d -> d["manifest"]["shape"] = [2, 1])
             doc = TOML.parse(original)
             change(doc)

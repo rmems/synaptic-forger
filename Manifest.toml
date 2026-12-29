@@ -2,7 +2,7 @@
 
 julia_version = "1.12.7"
 manifest_format = "2.0"
-project_hash = "bdcb37f2bfcc68cf945ae6d5e2ee2cdb762fbee8"
+project_hash = "f2ca38f90f365fb68ab1c59c20eb23894c0bd49a"
 
 [[deps.AbstractFFTs]]
 deps = ["LinearAlgebra"]
@@ -776,7 +776,7 @@ uuid = "bea87d4a-7f5b-5778-9afe-8cc45184846c"
 version = "7.8.3+2"
 
 [[deps.SynapticDistill]]
-deps = ["LinearAlgebra", "MLUtils", "Printf", "Random", "SHA", "Statistics", "TOML", "Zygote"]
+deps = ["Libdl", "LinearAlgebra", "MLUtils", "Printf", "Random", "SHA", "Statistics", "TOML", "Zygote"]
 path = "."
 uuid = "c4d8e2f3-9a0b-4c1d-8e5f-2a3b4c5d6e7f"
 version = "0.2.0"

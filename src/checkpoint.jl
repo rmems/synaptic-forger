@@ -23,6 +23,21 @@ function _split_digest(sessions, split)
     return _digest(take!(io))
 end
 
+function _blas_identity()
+    # libblastrampoline may route different operations to different builds.
+    return [Dict("library" => basename(lib.libname), "interface" => string(lib.interface),
+                 "build_sha256" => _file_digest(dlpath(lib.handle)),
+                 "forwards_sha256" => _digest(lib.active_forwards))
+            for lib in BLAS.get_config().loaded_libs]
+end
+
+function _dependency_digest()
+    project = Base.active_project()
+    manifest = isnothing(project) ? nothing : Base.project_file_manifest_path(project)
+    isnothing(manifest) && throw(ArgumentError("checkpointing requires a resolved Julia environment"))
+    return _file_digest(manifest)
+end
+
 function _run_manifest(cfg, sessions, weights, rng, checkpoint_id)
     cycle = [Dict("session" => s.id, "window" => i,
                   "reset" => i == 1 || cfg["reset_policy"] == "batch")
@@ -32,7 +47,8 @@ function _run_manifest(cfg, sessions, weights, rng, checkpoint_id)
         "config" => cfg, "callbacks" => checkpoint_id,
         "julia" => string(VERSION), "platform" => Sys.MACHINE, "threads" => Threads.nthreads(),
         "source_revision" => _source_revision(), "zygote" => string(pkgversion(Zygote)),
-        "blas_threads" => BLAS.get_num_threads(),
+        "blas_threads" => BLAS.get_num_threads(), "blas" => _blas_identity(),
+        "manifest_sha256" => _dependency_digest(),
         "dataset_sha256" => _file_digest(cfg["data"]),
         "train_sha256" => _split_digest(sessions, cfg["train_split"]),
         "heldout_sha256" => _split_digest(sessions, cfg["heldout_split"]),
@@ -82,7 +98,11 @@ function _checkpoint_history(rows, cfg, completed, baseline, max_spikes)
             get(row, "accuracy", nothing) isa Float64 && 0 <= row["accuracy"] <= 1 &&
             get(row, "spikes", nothing) isa Int && 0 <= row["spikes"] <= max_spikes ||
             throw(ArgumentError("invalid checkpoint score at update $step"))
-        push!(history, (; updates=step, loss=row["loss"], accuracy=row["accuracy"], spikes=row["spikes"]))
+        # score_frozen divides an integer count of correct bits by the bit count.
+        accuracy = row["accuracy"]
+        round(accuracy * max_spikes) / max_spikes == accuracy ||
+            throw(ArgumentError("impossible checkpoint accuracy at update $step"))
+        push!(history, (; updates=step, loss=row["loss"], accuracy, spikes=row["spikes"]))
     end
     first(history) == baseline || throw(ArgumentError("incompatible checkpoint baseline"))
     return history
@@ -104,6 +124,7 @@ function _restore_checkpoint!(path, manifest, weights, baseline, max_spikes, lim
         throw(ArgumentError("invalid checkpoint cursor"))
     restored = _checkpoint_vector(doc, "weights", length(weights))
     pre = _checkpoint_vector(doc, "pre", size(weights, 2))
+    all(>=(0), doc["pre"]) || throw(ArgumentError("negative checkpoint presynaptic trace"))
     gradients = reshape(_checkpoint_vector(doc, "eligibility", length(weights)), size(weights))
     loss = get(doc, "loss", nothing)
     loss isa Float64 && isfinite(Float32(loss)) || throw(ArgumentError("invalid checkpoint loss"))

@@ -8,6 +8,7 @@ Works with pure SNNs or hybrid teacher-student systems.
 """
 module SynapticDistill
 
+using Libdl: dlpath
 using LinearAlgebra
 using Random: Xoshiro, getstate
 using SHA: sha256

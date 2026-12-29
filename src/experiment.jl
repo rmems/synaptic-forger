@@ -157,7 +157,12 @@ function run_experiment(path::AbstractString; load_data, init_model, model_step,
     elseif resume || stop_after !== nothing
         throw(ArgumentError("resume and stop_after require a checkpoint_id"))
     end
-    sessions = collect(load_data(cfg["data"]))
+    sessions = load_data(cfg["data"])
+    if checkpoint_id !== nothing
+        # Use one traversal of each selected stream for training and manifest identity.
+        sessions = [(; id = s.id, split = s.split, batches = collect(s.batches))
+                    for s in sessions if s.split in (cfg["train_split"], cfg["heldout_split"])]
+    end
     train, heldout = _experiment_batches(sessions, cfg)
     rng = Xoshiro(cfg["seed"])
     model = init_model(cfg["model"], rng)
