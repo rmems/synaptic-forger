@@ -3,10 +3,14 @@
 """
     SpikeBatch(spikes, times, targets)
 
-Training input for the caller's model step. The optional timestamps and targets
-can be `nothing`. The corpus-ipc transport type has a separate contract.
+Training input distinct from the corpus-ipc transport type. The constructor
+stores `spikes` and `targets` as supplied. Timestamps must be `nothing` or
+convertible to `Vector{Float32}`. Targets may also be `nothing`.
 
-For e-prop and OTTT, `_spikes_as_matrix` accepts a dense or sparse
+`train_step!` passes the original batch to the model step. The following
+normalization applies only to the e-prop and OTTT trace computation.
+
+`_spikes_as_matrix` accepts a dense or sparse
 `AbstractMatrix`, or a nonempty vector of equal-length vectors. Each inner
 vector becomes one column. With `n_pre = size(model.weights, 2)`, `_spike_matrix`
 keeps an `n_pre × T` matrix and transposes a `T × n_pre` matrix.
@@ -14,7 +18,7 @@ keeps an `n_pre × T` matrix and transposes a `T × n_pre` matrix.
 For two input channels and three ticks, `[[1, 0], [0, 1], [1, 0]]` becomes
 `[1 0 1; 0 1 0]`. A 3 × 2 matrix is transposed for this model. An ambiguous
 `n_pre × n_pre` input raises `ArgumentError` when `n_pre > 1`. A 1 × 1 input
-is valid. Constructor arguments are stored as supplied.
+is valid only for `n_pre == 1`.
 """
 struct SpikeBatch
     spikes::Any

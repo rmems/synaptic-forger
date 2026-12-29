@@ -30,7 +30,9 @@ Julia runs independently of Rust and Python. The [learning rules](#available-rul
 
 [`SpikeBatch` and `TraceBatch`](src/types.jl) are Julia training types. The similarly named [corpus-ipc payloads](https://github.com/Limen-Neural/corpus-ipc/issues/7) have a separate wire format. Callers adapt incoming data before training.
 
-For e-prop and OTTT, use a spike matrix with channels in rows and time in columns. For example, two channels over three ticks can be supplied as `Float32[1 0 1; 0 1 0]`. A 3 × 2 input is transposed for this model. A 2 × 2 input is ambiguous and raises `ArgumentError`. Pass `state.traces` back as `traces` to continue a sequence and omit it to start a new one.
+`train_step!` passes the original batch to your model step. The example below expects channels in rows and ticks in columns, such as `Float32[1 0 1; 0 1 0]` for two channels over three ticks. Transpose time-major data before calling `train_step!` or handle that layout in your callback.
+
+After the callback runs, e-prop and OTTT normalize the spikes for trace computation. With two input channels, the rules transpose a 3 × 2 matrix and reject an ambiguous 2 × 2 matrix with `ArgumentError`. Pass `state.traces` back as `traces` to continue a sequence and omit it to start a new one.
 
 ### Owns
 

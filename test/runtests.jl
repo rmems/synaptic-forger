@@ -315,6 +315,15 @@ end
             batch = SpikeBatch(spikes, nothing, nothing)
             @test SynapticDistill._spike_matrix(batch, 2) == expected
         end
+
+        # A time-major callback sees three ticks in rows before e-prop orients the traces.
+        batch = SpikeBatch(permutedims(expected), [0.0, 1.0, 2.0], nothing)
+        @test batch.times isa Vector{Float32}
+        step = (m, b) -> (logits = m.weights * vec(sum(b.spikes; dims=1)),)
+        _, state = train_step!(MockSNN(ones(Float32, 1, 2)), batch, o -> sum(o.logits);
+                               forward_fn=step, rule=:eprop, trace_lambda=0.0f0)
+        @test state.loss == 3.0f0
+        @test state.traces.traces.pre == expected[:, end]
     end
 
     @testset "ambiguous square spike layout is rejected" begin
