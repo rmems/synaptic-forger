@@ -32,10 +32,12 @@ end
 Training state carried between steps, separate from the corpus-ipc payload.
 The wrapper treats `traces` as opaque. The surrogate path passes it through.
 
-E-prop returns a named tuple with `pre` (the final unscaled presynaptic trace),
-`eligibility` (the gradient matrix) and `rule = :eprop`. Only `pre` seeds the
-next filter. Pass `traces=state.traces` to continue from that vector, or omit
-the keyword to start from zeros.
+`update_eprop!` returns `(gradients, trace_batch)`. The `TraceBatch` wrapper
+holds a named tuple in `trace_batch.traces` with `pre` (the final unscaled
+presynaptic trace), `eligibility` (the gradient matrix) and `rule = :eprop`.
+Only `pre` seeds the next filter. To continue a sequence with `train_step!`,
+pass the wrapper as `traces=state.traces`. Omitting it or passing the bare
+named tuple starts the e-prop filter from zeros.
 """
 struct TraceBatch
     traces::Any

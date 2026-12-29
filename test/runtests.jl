@@ -309,6 +309,18 @@ end
                                                     loss_fn = loss_mat)
     end
 
+    @testset "e-prop carries the TraceBatch wrapper across ticks" begin
+        model = MockSNN(ones(Float32, 1, 2))
+        first_tick = SpikeBatch(reshape(Float32[1, 0], 2, 1), nothing, nothing)
+        silent_tick = SpikeBatch(zeros(Float32, 2, 1), nothing, nothing)
+        grads, traces = update_eprop!(model, first_tick, 0f0, nothing; trace_lambda=0.5f0)
+        @test traces isa TraceBatch
+        @test traces.traces.eligibility == grads
+        _, continued = update_eprop!(model, silent_tick, 0f0, nothing;
+                                     traces=traces, trace_lambda=0.5f0)
+        @test continued.traces.pre == Float32[0.5, 0]
+    end
+
     @testset "documented two-channel spike layout" begin
         expected = Float32[1 0 1; 0 1 0]
         for spikes in (expected, permutedims(expected), [[1, 0], [0, 1], [1, 0]])
