@@ -106,6 +106,10 @@ model, state = train_step!(model, spike_batch, loss_fn; forward_fn=model_step, r
 
 For a complete, runnable example, see [`examples/hybrid_moe_training.jl`](examples/hybrid_moe_training.jl).
 
+## Seeded CPU experiment
+
+Run the [two-channel e-prop example](examples/seeded_cpu/README.md) from one TOML file to compare baseline and final held-out scores.
+
 ## Available Rules
 
 Implemented in [`src/rules/eprop.jl`](src/rules/eprop.jl) and [`src/rules/ottt.jl`](src/rules/ottt.jl). `train_step!` applies the chosen rule to `model.weights` in place (default SGD, learning rate `0.001`). A custom `optimizer(W, G)` must mutate `W` (`model.weights`) in place. `train_step!` ignores its return value, so a function that returns new parameters is not applied. Carry `state.traces` into the next call as `traces`. `trace_lambda` defaults to `0.95` and must be finite and in `[0, 1)`. `state.gradients` is the rule-specific gradient, not the weight delta and not the object passed to `optimizer`: an `n_out × n_pre` matrix for `:eprop` and `:ottt`, or a Zygote `NamedTuple` for `:surrogate`. The optimizer receives the extracted weight gradient: that matrix, or the `NamedTuple`'s `weights` field, converted to `Float32` and reshaped to `size(model.weights)`.
