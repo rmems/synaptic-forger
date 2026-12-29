@@ -95,19 +95,25 @@ end
         @test isdefined(SynapticDistill, :surrogate_exponential)
     end
 
-    @testset "post-transfer ownership docs (#27)" begin
+    @testset "repository migration and package identity (#10)" begin
         root = dirname(@__DIR__)
         readme = read(joinpath(root, "README.md"), String)
         agents = read(joinpath(root, "AGENTS.md"), String)
         project = read(joinpath(root, "Project.toml"), String)
-        @test occursin("https://github.com/rmems/SynapticDistill.jl", readme)
-        @test occursin("https://github.com/rmems/SynapticDistill.jl", agents)
-        @test occursin("https://github.com/rmems/SynapticDistill.jl", project)
-        @test !occursin("https://github.com/Limen-Neural/SynapticDistill.jl", readme)
+        repo = "https://github.com/rmems/synaptic-forger"
+        for doc in (readme, agents, project)
+            @test occursin(repo, doc)
+            @test !occursin(r"https://github.com/(Limen-Neural|rmems)/SynapticDistill\.jl"i, doc)
+        end
+        @test occursin("Pkg.add(url=\"$repo\")", readme)
+        @test occursin("using SynapticDistill", readme)
+        @test Base.PkgId(SynapticDistill).uuid == Base.UUID("c4d8e2f3-9a0b-4c1d-8e5f-2a3b4c5d6e7f")
+        @test occursin("$repo/actions/workflows/ci.yml/badge.svg", readme)
+        @test occursin("https://github.com/Limen-Neural/corpus-ipc/issues/7", readme)
         @test occursin("https://github.com/Limen-Neural/plasticity-lab", readme)
         @test occursin("`rmems/plasticity-lab` does not exist", readme)
         @test !occursin("https://github.com/rmems/plasticity-lab", readme)
-        @test occursin("rmems/SynapticDistill.jl/wiki", readme)
+        @test occursin("$repo/wiki", readme)
         @test !occursin("**Stub**", readme)
         @test occursin("`trace_lambda`", readme)
         @test occursin(":surrogate", readme)
@@ -301,6 +307,14 @@ end
         bad = (logits = randn(Float32, n_out, T + 1),)
         @test_throws DimensionMismatch update_ottt!(model, batch, 1.0f0, bad;
                                                     loss_fn = loss_mat)
+    end
+
+    @testset "documented two-channel spike layout" begin
+        expected = Float32[1 0 1; 0 1 0]
+        for spikes in (expected, permutedims(expected), [[1, 0], [0, 1], [1, 0]])
+            batch = SpikeBatch(spikes, nothing, nothing)
+            @test SynapticDistill._spike_matrix(batch, 2) == expected
+        end
     end
 
     @testset "ambiguous square spike layout is rejected" begin

@@ -1,4 +1,4 @@
 {
-  "name": "SynapticDistill.jl",
+  "name": "synaptic-forger",
   "install": "bash .cursor/install.sh"
 }

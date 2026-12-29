@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: MIT OR Apache-2.0
-# Amp orb setup for SynapticDistill.jl.
+# Amp orb setup for synaptic-forger.
 #
 # Amp runs this from the repository root when it builds a project orb snapshot
 # (Debian 12, CPU only: orbs have no GPU). It must finish within 20 minutes and
@@ -75,4 +75,4 @@ for dir in "${tool_dirs[@]}"; do
   done
 done
 
-echo "Amp orb setup for SynapticDistill.jl finished."
+echo "Amp orb setup for synaptic-forger finished."

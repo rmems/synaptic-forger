@@ -1,30 +1,36 @@
-# SynapticDistill.jl
+# synaptic-forger
 
-[![CI](https://github.com/rmems/SynapticDistill.jl/actions/workflows/ci.yml/badge.svg)](https://github.com/rmems/SynapticDistill.jl/actions/workflows/ci.yml)
+[![CI](https://github.com/rmems/synaptic-forger/actions/workflows/ci.yml/badge.svg)](https://github.com/rmems/synaptic-forger/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 [![License: Apache 2.0](https://img.shields.io/badge/License-Apache%202.0-blue.svg)](LICENSE-APACHE)
 
-**Repository:** [`rmems/SynapticDistill.jl`](https://github.com/rmems/SynapticDistill.jl)
+[synaptic-forger](https://github.com/rmems/synaptic-forger) is the shared training repository for spiking neural networks (SNNs), alongside [agoge-forger](https://github.com/rmems/agoge-forger) for language models. You can train an SNN directly or distill targets from a frozen teacher.
 
-**Modular online training for spiking neural networks in Julia — E-prop, OTTT, and more. Works with pure SNNs or hybrid teacher-student systems.**
+## Install the Julia package
 
-`SynapticDistill.jl` is a flexible and performant library for training spiking neural networks (SNNs) using online (event-based) learning rules. It is designed to be framework-agnostic, allowing researchers to bring their own models, model-step callbacks, loss functions, and data sources. Canonical home is [`rmems/SynapticDistill.jl`](https://github.com/rmems/SynapticDistill.jl) after the Limen-Neural → rmems transfer (`Limen-Neural/SynapticDistill.jl` redirects here).
+The repository moved from `Limen-Neural` to `rmems` and was renamed from `SynapticDistill.jl` to `synaptic-forger`. The Julia package keeps its name and UUID.
 
 ```julia
 using Pkg
-Pkg.add(url="https://github.com/rmems/SynapticDistill.jl")
+Pkg.add(url="https://github.com/rmems/synaptic-forger")
+using SynapticDistill
 ```
 
-## Core Philosophy
+## Training architecture
 
-- **Bring any model step**: The package does not own a global `forward` implementation. Callers inject a pure function or callable object that maps `(model, spikes::SpikeBatch)` to the model output used by the loss.
-- **Bring any loss**: The training process is driven by a user-provided loss function. This can be a standard metric like mean squared error for pure SNN tasks, or it can be a distillation loss derived from a frozen teacher model in a hybrid setup.
-- **Apply any rule**: The library provides a modular system for learning rules, starting with e-prop and OTTT. Researchers can easily add their own rules.
-- **Update only the SNN**: In hybrid systems, the library is designed to update only the SNN parameters, leaving any external teacher model frozen.
+| Component | Role | Availability |
+| --- | --- | --- |
+| Julia · [SynapticDistill](src/SynapticDistill.jl) | Callers supply a model step and scalar loss. [`train_step!`](src/training.jl) computes a gradient and updates the SNN weights. The package also exports Q8.8 memory files for [silicon-bridge](https://github.com/rmems/silicon-bridge). | Implemented |
+| Rust | An optional adapter would expose a neural component through the same model-step interface. | [Planned in #52](https://github.com/rmems/synaptic-forger/issues/52) |
+| Python | Optional tooling for preparing data and analyzing runs. | Planned |
+
+Julia runs independently of Rust and Python. The [learning rules](#available-rules) cover linear-readout e-prop, OTTT and differentiation through the supplied model step. [Teacher-to-spike encoding](https://github.com/rmems/synaptic-forger/issues/6) and ensemble studies are research plans. The [Spikenaut sidecar](scripts/spikenaut_train.jl) runs separately from the package training loop.
 
 ## Scope and ownership boundaries
 
-`SynapticDistill.jl` provides modular online training for spiking neural networks in Julia. It is intentionally framework-agnostic.
+[`SpikeBatch` and `TraceBatch`](src/types.jl) are Julia training types. The similarly named [corpus-ipc payloads](https://github.com/Limen-Neural/corpus-ipc/issues/7) have a separate wire format. Callers adapt incoming data before training.
+
+For e-prop and OTTT, use a spike matrix with channels in rows and time in columns. For example, two channels over three ticks can be supplied as `Float32[1 0 1; 0 1 0]`. A 3 × 2 input is transposed for this model. A 2 × 2 input is ambiguous and raises `ArgumentError`. Pass `state.traces` back as `traces` to continue a sequence and omit it to start a new one.
 
 ### Owns
 
@@ -44,9 +50,9 @@ Pkg.add(url="https://github.com/rmems/SynapticDistill.jl")
 
 This package lives under **rmems**. The STDP / Hebbian peer has **not** transferred (`rmems/plasticity-lab` does not exist). Keep linking the still-live external peer; do not invent an rmems plasticity-lab URL.
 
-- `SynapticDistill.jl` (Julia, [`rmems/SynapticDistill.jl`](https://github.com/rmems/SynapticDistill.jl)): differentiable or online distillation and teacher-student knowledge transfer.
+- `SynapticDistill` (Julia, [`rmems/synaptic-forger`](https://github.com/rmems/synaptic-forger)): differentiable or online distillation and teacher-student knowledge transfer.
 - [`plasticity-lab`](https://github.com/Limen-Neural/plasticity-lab) (Rust; still `Limen-Neural/plasticity-lab`): reward-modulated STDP / Hebbian plasticity rules and online low-level weight delta computation.
-- `SynapticDistill.jl` must not become the home for STDP logic; `plasticity-lab` must not absorb distillation logic.
+- `synaptic-forger` must not become the home for STDP logic; `plasticity-lab` must not absorb distillation logic.
 
 See the matching boundary note in the [`plasticity-lab` README](https://github.com/Limen-Neural/plasticity-lab#scope-and-ownership-boundaries) (intentional external-peer link) and the Linear issue [LIM-25](https://linear.app/rpd-34/issue/LIM-25/plasticity-lab-clarify-ownership-boundary-with-synapticdistilljl).
 
@@ -89,7 +95,7 @@ For a complete, runnable example, see [`examples/pure_snn_training.jl`](examples
 
 ## Hybrid Usage (Teacher-Student Distillation)
 
-`SynapticDistill.jl` can be used in hybrid systems where an SNN is trained to distill knowledge from a larger teacher model. Keep teacher-specific integration outside this package: capture the teacher targets in your loss function, and inject only the SNN's model step.
+`SynapticDistill` can be used in hybrid systems where an SNN is trained to distill knowledge from a larger teacher model. Keep teacher-specific integration outside this package: capture the teacher targets in your loss function, and inject only the SNN's model step.
 
 ```julia
 # Assume `teacher_targets` came from your application-specific teacher pipeline.
@@ -149,7 +155,7 @@ Any function that takes that output and returns a scalar loss is a valid loss fu
 
 ## Spikenaut sidecar (`scripts/spikenaut_train.jl`)
 
-Standalone trainer (JSON3 + stdlib only — it does **not** `using SynapticDistill`). When pointed at legal v3 `state_telemetry` JSONL, this script **can** train and export signed two's-complement Q8.8, outgoing Dale 12:4 (75:25; 4 I — informal “80:20” was Dale shorthand for the I count, not the ratio), and K-WTA. That is a **capability** of the sidecar, not a claim that `rmems/Spikenaut-SNN` `dataset/merged_v2/` has already been replaced, that Hamming / Spikenaut-SNN#4 is cleared, that Spikenaut-SNN#13 is closed, that Hugging Face was published, or that silicon weight-load is ready.
+Standalone trainer for [Spikenaut-SNN](https://github.com/rmems/Spikenaut-SNN) (JSON3 + stdlib only — it does **not** `using SynapticDistill`). When pointed at legal v3 `state_telemetry` JSONL, this script **can** train and export signed two's-complement Q8.8, outgoing Dale 12:4 (75:25; 4 I — informal “80:20” was Dale shorthand for the I count, not the ratio), and K-WTA. That is a **capability** of the sidecar, not a claim that `rmems/Spikenaut-SNN` `dataset/merged_v2/` has already been replaced, that Hamming / Spikenaut-SNN#4 is cleared, that Spikenaut-SNN#13 is closed, that Hugging Face was published, or that silicon weight-load is ready.
 
 A run writes a **local** 16×16 LIF `snn_model.json` and signed Q8.8 `.mem` files into the `out_dir` you pass. Outgoing Dale (readout only) and K-WTA stay on during training; incoming `W` is **signed-capable** (`W_MIN < 0`) and has no Dale sign lock — "unsigned" would mean the old smoking-gun Q8.8 clamp, which this script does not use. Health evaluation is `k=none` on **test** `gpu-000170..198` (mean pairwise cofire, all-16, I spikes) and does not mutate the bank that `export_artifacts` serializes. CLI split must be **train** (default); `val` / `test` error instead of `tick!(learn=true)` on the holdout. A JSONL with no test episodes errors instead of silently evaluating train. JSON `null` on a live key still counts; the value encodes as 0 (T=0 stays 0).
 
@@ -211,11 +217,7 @@ Cite: **Spikenaut Scientist** · exp-008..023.
 
 ## Integration
 
-`SynapticDistill.jl` is intentionally framework-agnostic. Application-specific IPC, teacher-model execution, hardware interfaces, and domain-specific model architectures should live in caller code and connect through injected model-step and loss callbacks.
-
-## Wiki
-
-The GitHub wiki is **enabled under rmems** (`has_wiki: true`). Browse [`rmems/SynapticDistill.jl/wiki`](https://github.com/rmems/SynapticDistill.jl/wiki) (HTTP 200). Wiki remote: `https://github.com/rmems/SynapticDistill.jl.wiki.git`. Pages already exist (Home, Overview, Getting Started, and the rest of the transferred map). Live install / blob links on those pages should use `rmems/SynapticDistill.jl`. Generated Devin DeepWiki footers that still cite a pre-transfer `Limen-Neural/SynapticDistill.jl` snapshot are historical provenance only.
+`SynapticDistill` is intentionally framework-agnostic. Application-specific IPC, teacher-model execution, hardware interfaces, and domain-specific model architectures should live in caller code and connect through injected model-step and loss callbacks.
 
 ### Offline replay of a published merged_v2 bank
 
@@ -273,6 +275,11 @@ update, their gradient formulas coincide.
 This is a Float32 reference initialized from Q8.8 words. Its comparison covers
 hidden spikes. FPGA arithmetic, readout, STDP updates, and weight readback need
 separate qualification. The checked-in tests exercise synthetic frames.
+
+## Project links
+
+- [Wiki](https://github.com/rmems/synaptic-forger/wiki) · Older generated pages may show historical repository names. Use the installation URL above.
+- [Spiking Neural Networks & Neuromorphic Learning](https://github.com/users/rmems/projects/18) · [Repository migration](https://github.com/rmems/synaptic-forger/issues/10)
 
 ## License
 

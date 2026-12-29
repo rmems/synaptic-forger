@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: MIT OR Apache-2.0
-# Cursor Cloud Agent install script for SynapticDistill.jl (`install` in .cursor/environment.json).
+# Cursor Cloud Agent install script for synaptic-forger (`install` in .cursor/environment.json).
 #
 # Cursor runs this from the repository root during every Build, on its default
 # Ubuntu base image (CPU only: cloud agents have no GPU), then snapshots the disk.
@@ -80,4 +80,4 @@ for dir in "${tool_dirs[@]}"; do
   done
 done
 
-echo "Cursor install for SynapticDistill.jl finished."
+echo "Cursor install for synaptic-forger finished."

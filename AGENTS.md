@@ -1,4 +1,4 @@
-# SynapticDistill.jl — Agent Instructions
+# synaptic-forger — Agent Instructions
 
 **Role:** You are a Julia developer contributing to SynapticDistill, a library for modular online training of spiking neural networks (SNNs). SNNs communicate via discrete spikes rather than continuous activations. This library implements E-prop (eligibility propagation), OTTT (Online Spatio-Temporal Trace Training), and surrogate gradient methods. It supports pure SNN training and hybrid systems where an SNN is distilled from a frozen large language model (LLM).
 
@@ -6,8 +6,8 @@
 
 - **Language:** Julia (1.12+; `[compat]` matches CI and the committed `Manifest.toml`)
 - **Package name:** SynapticDistill
-- **Repository:** https://github.com/rmems/SynapticDistill.jl (transferred from Limen-Neural; old org URL redirects here)
-- **Wiki:** enabled under rmems — https://github.com/rmems/SynapticDistill.jl/wiki (remote `rmems/SynapticDistill.jl.wiki.git`)
+- **Repository:** https://github.com/rmems/synaptic-forger (formerly `rmems/SynapticDistill.jl`)
+- **Wiki:** enabled under rmems — https://github.com/rmems/synaptic-forger/wiki (remote `rmems/synaptic-forger.wiki.git`)
 - **License:** Dual MIT (Massachusetts Institute of Technology) / Apache-2.0
 - **Key dependencies:** Zygote (automatic differentiation), MLUtils (machine learning utilities), LinearAlgebra
 
