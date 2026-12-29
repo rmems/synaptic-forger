@@ -78,6 +78,7 @@ predicted spikes.
 function score_frozen(model, batches, model_step, loss_fn)
     frozen = deepcopy(model)
     n_out, n_pre = size(_weights(frozen))
+    n_out > 0 && n_pre > 0 || throw(ArgumentError("expected a nonempty readout"))
     total_loss = 0.0
     correct = spikes = count_batches = 0
     for batch in batches
@@ -122,7 +123,10 @@ Run a version-1 TOML experiment on CPU. `load_data(path)` supplies sessions
 with unique string IDs (`id`), a `split` and ordered `batches` of SpikeBatch.
 `init_model(name, rng)` returns a readout with Float32 matrix weights.
 Use pure callbacks `model_step(model, batch)` and `loss_fn(output, targets)`.
-The sole temporal training state is the e-prop trace.
+The step must support Zygote differentiation and return a vector of logits.
+The loss must also accept the named tuple e-prop builds from the output
+properties and have a derivative with respect to those logits. The sole
+temporal training state is the e-prop trace.
 
 Cycle the training sessions in order. At each evaluation interval and at the
 last update, call `on_checkpoint(snapshot)` if supplied, with detached copies
@@ -138,12 +142,33 @@ function run_experiment(path::AbstractString; load_data, init_model, model_step,
     weights isa Matrix{Float32} && !isempty(weights) && all(isfinite, weights) ||
         throw(ArgumentError("expected a finite, nonempty Float32 weight matrix"))
 
-    # Check every batch and callback shape before the first optimizer call,
-    # including batches beyond the requested update budget.
+    function step(readout, item, previous, optimizer)
+        batch, reset = item
+        traces = reset ? nothing : previous.traces
+        _, next = train_step!(readout, batch, out -> loss_fn(out, batch.targets), model_step;
+                              rule = :eprop, trace_lambda = cfg["trace_lambda"], traces, optimizer)
+        return next
+    end
+
+    # A finite forward loss alone does not guarantee an e-prop learning signal.
+    # Exercise the same differentiation path at the initial weights for every
+    # training window, including those beyond the update budget.
     score_frozen(model, first.(train), model_step, loss_fn)
     baseline = score_frozen(model, heldout, model_step, loss_fn)
+    probe = deepcopy(model)
+    probe_state = nothing
+    function check_gradient(_, gradient)
+        all(isfinite, gradient) || throw(ArgumentError("nonfinite initial gradient"))
+    end
+    for item in train
+        probe_state = step(probe, item, probe_state, check_gradient)
+    end
+
     history = [(; updates = 0, baseline...)]
     mkpath(cfg["output_dir"])
+    # An existing directory can pass mkpath even when new files are forbidden.
+    mktemp((_, _) -> nothing, cfg["output_dir"])
+
     # Commit an SGD update only if every new weight is representable.
     learning_rate = cfg["learning_rate"]
     function optimizer(w, gradient)
@@ -153,10 +178,7 @@ function run_experiment(path::AbstractString; load_data, init_model, model_step,
     end
     state = nothing
     for updates in 1:cfg["updates"]
-        batch, reset = train[mod1(updates, length(train))]
-        traces = reset ? nothing : state.traces
-        _, state = train_step!(model, batch, out -> loss_fn(out, batch.targets), model_step;
-                               rule = :eprop, trace_lambda = cfg["trace_lambda"], traces, optimizer)
+        state = step(model, train[mod1(updates, length(train))], state, optimizer)
         if updates % cfg["eval_interval"] == 0 || updates == cfg["updates"]
             scores = score_frozen(model, heldout, model_step, loss_fn)
             push!(history, (; updates, scores...))

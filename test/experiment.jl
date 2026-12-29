@@ -112,6 +112,26 @@ include(joinpath(@__DIR__, "..", "examples", "seeded_cpu", "run.jl"))
             overlap[end] = merge(last(sessions), (id = first(sessions).id,))
             @test_throws ArgumentError attempt(overlap)
             @test all(iszero, weights)
+
+            empty_output = (weights = zeros(Float32, 0, 2),)
+            batch = SpikeBatch(ones(Float32, 2, 3), nothing, Float32[])
+            @test_throws ArgumentError score_frozen(empty_output, [batch], SeededCPU.rate_step,
+                                                    SeededCPU.loss)
+
+            # An unusable metrics destination must fail before weights change.
+            mkpath(joinpath(dir, "blocked", "metrics.tsv"))
+            @test_throws ArgumentError run_experiment(config("output_dir" => "blocked");
+                load_data = SeededCPU.load_pulses, init_model = (_, _) -> (; weights),
+                model_step = SeededCPU.rate_step, loss_fn = SeededCPU.loss)
+            @test all(iszero, weights)
+
+            # The first two training targets are 1. Only the third window loses
+            # its gradient, even though every forward loss is a finite scalar.
+            disconnected(out, y) = only(y) == 0 ? 0f0 : SeededCPU.loss(out, y)
+            @test_throws ArgumentError run_experiment(config("updates" => 3);
+                load_data = SeededCPU.load_pulses, init_model = (_, _) -> (; weights),
+                model_step = SeededCPU.rate_step, loss_fn = disconnected)
+            @test all(iszero, weights)
         end
     end
 end

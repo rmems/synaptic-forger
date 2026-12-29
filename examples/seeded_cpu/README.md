@@ -34,8 +34,10 @@ sessions. The two test windows form a third session.
 - `SynapticDistill.run_experiment` accepts the data loader, seeded initializer,
   pure model step and differentiable loss shown in [run.jl](run.jl). It checks
   input, target, logit and scalar loss shapes on both splits before the first
-  update. `score_frozen` calls the forward step and loss on a private model copy.
-  Only `train_step!` receives the training traces and optimizer.
+  update. Each training window also goes through `train_step!` at the initial
+  weights with an observer optimizer. The step must support Zygote, and the
+  loss must accept e-prop's reconstructed named tuple and depend on its logits.
+  `score_frozen` calls only the forward step and loss on a private model copy.
 - Pass `on_checkpoint = snapshot -> ...` to `run_fixture` or `run_experiment` to
   inspect a detached snapshot after each post-update score. Snapshot fields
   are `updates`, `model`, `state` and `scores`. Persistence and resume belong to #51.
