@@ -913,3 +913,5 @@ include(joinpath(@__DIR__, "..", "scripts", "spikenaut_replay.jl"))
         @test_throws ArgumentError SpikenautReplay.load_bank(dir)
     end
 end
+
+include("experiment.jl")

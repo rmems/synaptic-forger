@@ -1,0 +1,13 @@
+version = 1
+data = "pulses.toml"
+train_split = "train"
+heldout_split = "test"
+model = "pulse-readout"
+rule = "eprop"
+learning_rate = 0.25
+trace_lambda = 0.5
+seed = 2954
+reset_policy = "session"
+updates = 12
+eval_interval = 5
+output_dir = "results"

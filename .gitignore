@@ -32,6 +32,7 @@ docs/site/
 
 # Benchmark results (regenerated)
 benchmarks/latest_results.txt
+/examples/seeded_cpu/results/
 
 # Agent tooling
 .mimocode/

@@ -9,6 +9,8 @@ Works with pure SNNs or hybrid teacher-student systems.
 module SynapticDistill
 
 using LinearAlgebra
+using Random: Xoshiro
+using TOML
 using Statistics
 using MLUtils
 using Zygote
@@ -34,5 +36,8 @@ export to_q88, q88_to_float, q88_hex, read_q88_mem, export_q88_mem
 # Main training loop
 include("training.jl")
 export ModelStep, train_step!
+
+include("experiment.jl")
+export run_experiment, score_frozen
 
 end # module
