@@ -44,6 +44,21 @@ function _experiment_config(path)
     return cfg
 end
 
+# Copy each visible window before the producer advances. A recursive copy of a
+# view would retain a separate copy of its entire backing recording per batch.
+function _snapshot_batch(batch::SpikeBatch)
+    spikes = batch.spikes
+    if spikes isa AbstractMatrix
+        spikes = copy(spikes)
+    elseif spikes isa AbstractVector
+        # Preserve nested columns for model callbacks, including Vector{Any} inputs.
+        spikes = [v isa AbstractVector ? copy(v) : v for v in spikes]
+    end
+    times = isnothing(batch.times) ? nothing : copy(batch.times)
+    targets = batch.targets isa AbstractVector ? copy(batch.targets) : batch.targets
+    return SpikeBatch(spikes, times, targets)
+end
+
 function _experiment_batches(sessions, cfg)
     train = Tuple{SpikeBatch,Bool}[]
     heldout = SpikeBatch[]
@@ -159,8 +174,7 @@ function run_experiment(path::AbstractString; load_data, init_model, model_step,
     elseif resume || stop_after !== nothing
         throw(ArgumentError("resume and stop_after require a checkpoint_id"))
     end
-    # Snapshot each window while its producer buffers still hold that window.
-    sessions = [(; s.id, s.split, batches = [deepcopy(batch) for batch in s.batches])
+    sessions = [(; s.id, s.split, batches = [_snapshot_batch(batch) for batch in s.batches])
                 for s in load_data(cfg["data"]) if s.split in (cfg["train_split"], cfg["heldout_split"])]
     train, heldout = _experiment_batches(sessions, cfg)
     rng = Xoshiro(cfg["seed"])

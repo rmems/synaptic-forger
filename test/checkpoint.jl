@@ -108,27 +108,80 @@ function check_resume(config, dir)
         @test read(checkpoint) == expected
     end
 
-    @testset "producer reuses spike and target buffers" begin
-        full = SeededCPU.run_fixture(path)
-        expected = read(checkpoint)
-        full_metrics = read(metrics)
+    @testset "shared recording retains only visible windows" begin
+        recording = Float32[1 0 1 1 1 0 0 1 0; 0 0 0 0 1 0 1 0 1]
+        labels = [1, 1, 0]
+        window(i) = SpikeBatch(view(recording, :, (3i-2):3i), nothing, view(labels, i:i))
+        sessions = [(id = "a", split = "train", batches = [window(1), window(2)]),
+                    (id = "b", split = "test", batches = [window(3)])]
+        seen = SpikeBatch[]
+        function observe_window(model, batch)
+            Zygote.ignore_derivatives() do
+                push!(seen, batch)
+            end
+            return SeededCPU.rate_step(model, batch)
+        end
+        run_experiment(path; load_data = _ -> sessions, init_model = SeededCPU.init_readout,
+                       model_step = observe_window, loss_fn = SeededCPU.loss)
+        # The initial frozen passes visit training and held-out windows in order.
+        saved = seen[1:3]
+        @test sum(b -> length(parent(b.spikes)), saved) == length(recording)
+        @test sum(b -> length(parent(b.targets)), saved) == length(labels)
+        expected = copy(recording)
+        fill!(recording, 0)
+        fill!(labels, 0)
+        @test hcat((b.spikes for b in saved)...) == expected
+        @test [only(b.targets) for b in saved] == [1, 1, 0]
+        @test all(b -> isnothing(b.times), saved)
+    end
+
+    @testset "nested spike columns detach independently" begin
+        recording = Float32[1 0 1 0; 0 1 0 1]
+        columns = Any[view(recording, :, i) for i in 1:3]
+        batch = SynapticDistill._snapshot_batch(SpikeBatch(columns, nothing, [1]))
+        fill!(recording, 0)
+        @test batch.spikes == [[1, 0], [0, 1], [1, 0]]
+        @test all(v -> length(parent(v)) == 2, batch.spikes)
+        @test SynapticDistill._spike_matrix(batch, 2) == Float32[1 0 1; 0 1 0]
+    end
+
+    @testset "producer reuses spike, timestamp and target buffers" begin
+        function timed(p)
+            tick = 0
+            map(SeededCPU.load_pulses(p)) do s
+                batches = map(s.batches) do b
+                    times = Float32[tick, tick + 1, tick + 2]
+                    tick += 3
+                    SpikeBatch(b.spikes, times, b.targets)
+                end
+                return (; s.id, s.split, batches)
+            end
+        end
         function recycled(p)
-            buffer = SpikeBatch(zeros(Float32, 2, 3), nothing, [0])
+            buffer = SpikeBatch(zeros(Float32, 2, 3), zeros(Float32, 3), [0])
             function refill(batch)
                 copyto!(buffer.spikes, batch.spikes)
+                copyto!(buffer.times, batch.times)
                 copyto!(buffer.targets, batch.targets)
                 return buffer
             end
-            return [(; s.id, s.split, batches = Iterators.map(refill, s.batches))
-                    for s in SeededCPU.load_pulses(p)]
+            return [(; s.id, s.split, batches = Iterators.map(refill, s.batches)) for s in timed(p)]
         end
-        replay(; kwargs...) = run_experiment(path; load_data = recycled,
+        replay(; load_data = recycled, kwargs...) = run_experiment(path; load_data,
             init_model = SeededCPU.init_readout, model_step = SeededCPU.rate_step,
             loss_fn = SeededCPU.loss, kwargs...)
+        full = replay(; load_data = timed, checkpoint_id = "pulse-readout-v1")
+        reference = TOML.parsefile(checkpoint)["manifest"]
+        expected = read(checkpoint)
+        full_metrics = read(metrics)
         plain = replay()
         @test plain.history == full.history
         @test plain.model.weights == full.model.weights
         replay(; checkpoint_id = "pulse-readout-v1", stop_after = 5)
+        # The split digests include timestamps even though rate_step ignores them.
+        actual = TOML.parsefile(checkpoint)["manifest"]
+        @test actual["train_sha256"] == reference["train_sha256"]
+        @test actual["heldout_sha256"] == reference["heldout_sha256"]
         resumed = replay(; checkpoint_id = "pulse-readout-v1", resume = true)
         @test resumed.history == full.history
         @test resumed.model.weights == full.model.weights
