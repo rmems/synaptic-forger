@@ -122,6 +122,8 @@ end
 
 Run a version-1 TOML experiment on CPU. `load_data(path)` supplies sessions
 with unique string IDs (`id`), a `split` and ordered `batches` of SpikeBatch.
+Each yielded batch is copied before advancing the producer, so a loader may
+reuse its spike, timestamp and target buffers between windows.
 `init_model(name, rng)` returns a readout with Float32 matrix weights.
 Use pure callbacks `model_step(model, batch)` and `loss_fn(output, targets)`.
 The step must support Zygote differentiation and return a vector of logits.
@@ -157,12 +159,9 @@ function run_experiment(path::AbstractString; load_data, init_model, model_step,
     elseif resume || stop_after !== nothing
         throw(ArgumentError("resume and stop_after require a checkpoint_id"))
     end
-    sessions = load_data(cfg["data"])
-    if checkpoint_id !== nothing
-        # Use one traversal of each selected stream for training and manifest identity.
-        sessions = [(; id = s.id, split = s.split, batches = collect(s.batches))
-                    for s in sessions if s.split in (cfg["train_split"], cfg["heldout_split"])]
-    end
+    # Snapshot each window while its producer buffers still hold that window.
+    sessions = [(; s.id, s.split, batches = [deepcopy(batch) for batch in s.batches])
+                for s in load_data(cfg["data"]) if s.split in (cfg["train_split"], cfg["heldout_split"])]
     train, heldout = _experiment_batches(sessions, cfg)
     rng = Xoshiro(cfg["seed"])
     model = init_model(cfg["model"], rng)

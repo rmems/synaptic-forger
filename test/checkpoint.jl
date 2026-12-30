@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
 
 using SHA: sha256
+using Libdl: dlpath
 
 function check_resume(config, dir)
     path = config()
@@ -20,7 +21,8 @@ function check_resume(config, dir)
         function observe(model, batch)
             Zygote.ignore_derivatives() do
                 if model.weights === weights
-                    push!(visited, findfirst(b -> b === batch, batches))
+                    # The four fixture windows have distinct spike matrices.
+                    push!(visited, findfirst(b -> b.spikes == batch.spikes, batches))
                 end
             end
             return SeededCPU.rate_step(model, batch)
@@ -71,7 +73,12 @@ function check_resume(config, dir)
         full_metrics = read(metrics)
         rm(checkpoint)
         rm(metrics)
-        interrupt(s) = error("interrupted at update $(s.updates)")
+        function interrupt(s)
+            saved = TOML.parsefile(checkpoint)
+            @test saved["updates"] == s.updates
+            @test saved["weights"] == vec(s.model.weights)
+            error("interrupted at update $(s.updates)")
+        end
         @test_throws "interrupted at update 5" SeededCPU.run_fixture(path; on_checkpoint = interrupt)
         @test TOML.parsefile(checkpoint)["updates"] == 5
         @test !isfile(metrics)
@@ -101,12 +108,44 @@ function check_resume(config, dir)
         @test read(checkpoint) == expected
     end
 
+    @testset "producer reuses spike and target buffers" begin
+        full = SeededCPU.run_fixture(path)
+        expected = read(checkpoint)
+        full_metrics = read(metrics)
+        function recycled(p)
+            buffer = SpikeBatch(zeros(Float32, 2, 3), nothing, [0])
+            function refill(batch)
+                copyto!(buffer.spikes, batch.spikes)
+                copyto!(buffer.targets, batch.targets)
+                return buffer
+            end
+            return [(; s.id, s.split, batches = Iterators.map(refill, s.batches))
+                    for s in SeededCPU.load_pulses(p)]
+        end
+        replay(; kwargs...) = run_experiment(path; load_data = recycled,
+            init_model = SeededCPU.init_readout, model_step = SeededCPU.rate_step,
+            loss_fn = SeededCPU.loss, kwargs...)
+        plain = replay()
+        @test plain.history == full.history
+        @test plain.model.weights == full.model.weights
+        replay(; checkpoint_id = "pulse-readout-v1", stop_after = 5)
+        resumed = replay(; checkpoint_id = "pulse-readout-v1", resume = true)
+        @test resumed.history == full.history
+        @test resumed.model.weights == full.model.weights
+        @test read(checkpoint) == expected
+        @test read(metrics) == full_metrics
+    end
+
     @testset "active numerical environment" begin
         SeededCPU.run_fixture(path; stop_after = 5)
         manifest = TOML.parsefile(checkpoint)["manifest"]
         @test !isempty(manifest["blas"])
-        @test manifest["blas"][1]["library"] == basename(first(BLAS.get_config().loaded_libs).libname)
-        @test length(manifest["blas"][1]["build_sha256"]) == 64
+        libraries = BLAS.get_config().loaded_libs
+        @test length(manifest["blas"]) == length(libraries)
+        for (record, lib) in zip(manifest["blas"], libraries)
+            @test record["library"] == basename(lib.libname)
+            @test record["build_sha256"] == bytes2hex(sha256(read(dlpath(lib.handle))))
+        end
         project = Base.active_project()
         resolved = Base.project_file_manifest_path(project)
         @test manifest["manifest_sha256"] == bytes2hex(open(sha256, resolved))
