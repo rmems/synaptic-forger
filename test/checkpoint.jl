@@ -217,7 +217,7 @@ function check_resume(config, dir)
         @test SynapticDistill._source_revision(checkout) == "unknown"
         if ispath(joinpath(root, ".git"))
             LibGit2.with(LibGit2.GitRepo(root)) do repo
-                write(joinpath(checkout, ".git"), "gitdir: ", LibGit2.path(repo), "\n")
+                write(joinpath(checkout, ".git"), "gitdir: ", LibGit2.gitdir(repo), "\n")
                 @test SynapticDistill._source_revision(checkout) == string(LibGit2.head_oid(repo))
             end
         end
