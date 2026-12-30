@@ -44,18 +44,22 @@ function _experiment_config(path)
     return cfg
 end
 
-# Copy each visible window before the producer advances. A recursive copy of a
-# view would retain a separate copy of its entire backing recording per batch.
+# Keep SubArray dispatch for callbacks, with only the visible window as backing storage.
+function _detached_window(source::AbstractArray, data = copy(source))
+    return source isa SubArray ? view(data, axes(data)...) : data
+end
+
 function _snapshot_batch(batch::SpikeBatch)
     spikes = batch.spikes
     if spikes isa AbstractMatrix
-        spikes = copy(spikes)
+        spikes = _detached_window(spikes)
     elseif spikes isa AbstractVector
         # Preserve nested columns for model callbacks, including Vector{Any} inputs.
-        spikes = [v isa AbstractVector ? copy(v) : v for v in spikes]
+        columns = [v isa AbstractVector ? _detached_window(v) : v for v in spikes]
+        spikes = _detached_window(spikes, columns)
     end
     times = isnothing(batch.times) ? nothing : copy(batch.times)
-    targets = batch.targets isa AbstractVector ? copy(batch.targets) : batch.targets
+    targets = batch.targets isa AbstractVector ? _detached_window(batch.targets) : batch.targets
     return SpikeBatch(spikes, times, targets)
 end
 
@@ -138,7 +142,9 @@ end
 Run a version-1 TOML experiment on CPU. `load_data(path)` supplies sessions
 with unique string IDs (`id`), a `split` and ordered `batches` of SpikeBatch.
 Each yielded batch is copied before advancing the producer, so a loader may
-reuse its spike, timestamp and target buffers between windows.
+reuse its spike, timestamp and target buffers between windows. Spike and
+target views remain views over detached, window-sized storage. Their parent
+and index types may differ from those of the original views.
 `init_model(name, rng)` returns a readout with Float32 matrix weights.
 Use pure callbacks `model_step(model, batch)` and `loss_fn(output, targets)`.
 The step must support Zygote differentiation and return a vector of logits.

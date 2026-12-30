@@ -115,14 +115,18 @@ function check_resume(config, dir)
         sessions = [(id = "a", split = "train", batches = [window(1), window(2)]),
                     (id = "b", split = "test", batches = [window(3)])]
         seen = SpikeBatch[]
+        # View-only methods must dispatch during frozen evaluation and training.
+        view_step(model, spikes::SubArray{Float32,2}) =
+            (logits = model.weights * vec(mean(spikes; dims = 2)),)
+        view_loss(output, targets::SubArray{Int,1}) = SeededCPU.loss(output, targets)
         function observe_window(model, batch)
             Zygote.ignore_derivatives() do
                 push!(seen, batch)
             end
-            return SeededCPU.rate_step(model, batch)
+            return view_step(model, batch.spikes)
         end
         run_experiment(path; load_data = _ -> sessions, init_model = SeededCPU.init_readout,
-                       model_step = observe_window, loss_fn = SeededCPU.loss)
+                       model_step = observe_window, loss_fn = view_loss)
         # The initial frozen passes visit training and held-out windows in order.
         saved = seen[1:3]
         @test sum(b -> length(parent(b.spikes)), saved) == length(recording)
@@ -138,9 +142,11 @@ function check_resume(config, dir)
     @testset "nested spike columns detach independently" begin
         recording = Float32[1 0 1 0; 0 1 0 1]
         columns = Any[view(recording, :, i) for i in 1:3]
-        batch = SynapticDistill._snapshot_batch(SpikeBatch(columns, nothing, [1]))
+        batch = SynapticDistill._snapshot_batch(SpikeBatch(view(columns, :), nothing, [1]))
         fill!(recording, 0)
+        @test batch.spikes isa SubArray
         @test batch.spikes == [[1, 0], [0, 1], [1, 0]]
+        @test all(v -> v isa SubArray, batch.spikes)
         @test all(v -> length(parent(v)) == 2, batch.spikes)
         @test SynapticDistill._spike_matrix(batch, 2) == Float32[1 0 1; 0 1 0]
     end
