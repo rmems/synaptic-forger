@@ -8,6 +8,7 @@ Works with pure SNNs or hybrid teacher-student systems.
 """
 module SynapticDistill
 
+import LibGit2
 using Libdl: dlpath
 using LinearAlgebra
 using Random: Xoshiro, getstate

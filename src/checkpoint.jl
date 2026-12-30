@@ -5,10 +5,11 @@
 _digest(data) = bytes2hex(sha256(data))
 _file_digest(path) = open(_digest, path)
 
-function _source_revision()
-    root = dirname(@__DIR__)
-    ispath(joinpath(root, ".git")) && Sys.which("git") !== nothing || return "unknown"
-    return readchomp(`git -C $root rev-parse HEAD`)
+function _source_revision(root = dirname(@__DIR__))
+    ispath(joinpath(root, ".git")) || return "unknown"
+    return LibGit2.with(LibGit2.GitRepo(root)) do repo
+        string(LibGit2.head_oid(repo))
+    end
 end
 
 function _split_digest(sessions, split)
@@ -23,10 +24,19 @@ function _split_digest(sessions, split)
     return _digest(take!(io))
 end
 
+function _blas_build_digest(library, path)
+    try
+        return _file_digest(path)
+    catch err
+        err isa SystemError || err isa Base.IOError || rethrow()
+        throw(ArgumentError("checkpointing requires a readable BLAS library file for $library at $path"))
+    end
+end
+
 function _blas_identity()
     # libblastrampoline may route different operations to different builds.
     return [Dict("library" => basename(lib.libname), "interface" => string(lib.interface),
-                 "build_sha256" => _file_digest(dlpath(lib.handle)),
+                 "build_sha256" => _blas_build_digest(lib.libname, dlpath(lib.handle)),
                  "forwards_sha256" => _digest(lib.active_forwards))
             for lib in BLAS.get_config().loaded_libs]
 end
@@ -35,7 +45,25 @@ function _dependency_digest()
     project = Base.active_project()
     manifest = isnothing(project) ? nothing : Base.project_file_manifest_path(project)
     isnothing(manifest) && throw(ArgumentError("checkpointing requires a resolved Julia environment"))
-    return _file_digest(manifest)
+    # An external path identifies a directory whose contents may change without
+    # changing the manifest. Only this checkout has a separate revision record.
+    contents = read(manifest, String)
+    parsed = TOML.parse(contents)
+    packages = get(parsed, "deps", parsed)  # v1 uses top-level package tables
+    self = Base.PkgId(@__MODULE__)
+    for (name, entries) in packages
+        entries isa AbstractVector || continue
+        for entry in entries
+            haskey(entry, "path") || continue
+            if name == self.name && get(entry, "uuid", nothing) == string(self.uuid) &&
+               samefile(joinpath(dirname(manifest), entry["path"]), pkgdir(@__MODULE__))
+                continue
+            end
+            throw(ArgumentError("checkpointing cannot pin local path dependency $name. " *
+                                "Use a registered release or a pinned Git revision."))
+        end
+    end
+    return _digest(contents)
 end
 
 function _run_manifest(cfg, sessions, weights, rng, checkpoint_id)

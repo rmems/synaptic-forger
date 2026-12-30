@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
 
 using SHA: sha256
+import LibGit2
 using Libdl: dlpath
 
 function check_resume(config, dir)
@@ -32,6 +33,7 @@ function check_resume(config, dir)
             checkpoint_id = "pulse-readout-v1", kwargs...)
 
         full = deepcopy(run())
+        full_checkpoint = read(checkpoint)
         full_metrics = read(metrics)
         order = copy(visited)
         @test order == repeat(1:4, 3)
@@ -62,7 +64,14 @@ function check_resume(config, dir)
         # A stop between evaluations must not invent a new score.
         partial = SeededCPU.main([path, "--stop-after", "7"])
         @test partial.history == full.history[1:2]
-        @test SeededCPU.main([path, "--resume"]).model.weights == full.model.weights
+        pending = TOML.parsefile(checkpoint)
+        @test pending["updates"] == 7
+        @test [row["updates"] for row in pending["history"]] == [0, 5]
+        @test_throws "invalid checkpoint cursor" run(; resume = true, stop_after = 6)
+        replayed = SeededCPU.main([path, "--resume"])
+        @test replayed.model.weights == full.model.weights
+        @test replayed.history == full.history
+        @test read(checkpoint) == full_checkpoint
         @test read(metrics) == full_metrics
         @test_throws ArgumentError SeededCPU.run_fixture(path; stop_after = 13)
     end
@@ -144,11 +153,18 @@ function check_resume(config, dir)
         columns = Any[view(recording, :, i) for i in 1:3]
         batch = SynapticDistill._snapshot_batch(SpikeBatch(view(columns, :), nothing, [1]))
         fill!(recording, 0)
-        @test batch.spikes isa SubArray
+        @test batch.spikes isa SubArray{Any,1}
         @test batch.spikes == [[1, 0], [0, 1], [1, 0]]
         @test all(v -> v isa SubArray, batch.spikes)
         @test all(v -> length(parent(v)) == 2, batch.spikes)
         @test SynapticDistill._spike_matrix(batch, 2) == Float32[1 0 1; 0 1 0]
+
+        # A comprehension would infer Vector{Vector{Float32}} and break dispatch.
+        plain = Any[Float32[1, 0], Float32[0, 1]]
+        snapshot = SynapticDistill._snapshot_batch(SpikeBatch(plain, nothing, [1]))
+        read_columns(x::Vector{Any}) = hcat(x...)
+        fill!(plain[1], 0)
+        @test read_columns(snapshot.spikes) == Float32[1 0; 0 1]
     end
 
     @testset "producer reuses spike, timestamp and target buffers" begin
@@ -195,6 +211,18 @@ function check_resume(config, dir)
         @test read(metrics) == full_metrics
     end
 
+    @testset "source revision through a linked Git directory" begin
+        root = pkgdir(SynapticDistill)
+        checkout = mkdir(joinpath(dir, "checkout with spaces"))
+        @test SynapticDistill._source_revision(checkout) == "unknown"
+        if ispath(joinpath(root, ".git"))
+            LibGit2.with(LibGit2.GitRepo(root)) do repo
+                write(joinpath(checkout, ".git"), "gitdir: ", LibGit2.path(repo), "\n")
+                @test SynapticDistill._source_revision(checkout) == string(LibGit2.head_oid(repo))
+            end
+        end
+    end
+
     @testset "active numerical environment" begin
         SeededCPU.run_fixture(path; stop_after = 5)
         manifest = TOML.parsefile(checkpoint)["manifest"]
@@ -205,19 +233,42 @@ function check_resume(config, dir)
             @test record["library"] == basename(lib.libname)
             @test record["build_sha256"] == bytes2hex(sha256(read(dlpath(lib.handle))))
         end
+        # Simulate a loader-reported library name without a readable on-disk image.
+        @test_throws "readable BLAS library file for TestBLAS" SynapticDistill._blas_build_digest(
+            "TestBLAS", joinpath(dir, "absent-library"))
         project = Base.active_project()
         resolved = Base.project_file_manifest_path(project)
         @test manifest["manifest_sha256"] == bytes2hex(open(sha256, resolved))
         mktempdir() do env
             other = joinpath(env, "Project.toml")
             cp(project, other)
-            # An alternate active manifest must be checked even with Zygote already loaded.
-            write(joinpath(env, "Manifest.toml"), read(resolved), "
-# different resolution file
-")
+            # Preserve the package location when relocating a relative manifest.
+            alternate = joinpath(env, "Manifest.toml")
+            contents = TOML.parsefile(resolved)
+            for entry in contents["deps"]["SynapticDistill"]
+                haskey(entry, "path") && (entry["path"] = pkgdir(SynapticDistill))
+            end
+            open(alternate, "w") do io
+                println(io, "# alternate environment")
+                TOML.print(io, contents)
+            end
+            before = read(checkpoint)
             try
                 Base.set_active_project(other)
                 @test_throws "incompatible run manifest" SeededCPU.run_fixture(path; resume = true)
+
+                # An editable dependency can change without a manifest change.
+                source = joinpath(mkpath(joinpath(env, "ToyRule", "src")), "ToyRule.jl")
+                write(source, "module ToyRule; factor() = 1; end")
+                open(alternate, "a") do io
+                    println(io, "\n[[deps.ToyRule]]")
+                    println(io, "path = 'ToyRule'")
+                    println(io, "uuid = '9cd81b03-dd70-4b3c-84eb-84616ec0d20e'")
+                end
+                @test_throws "local path dependency ToyRule" SeededCPU.run_fixture(path; stop_after = 1)
+                write(source, "module ToyRule; factor() = 2; end")
+                @test_throws "local path dependency ToyRule" SeededCPU.run_fixture(path; resume = true)
+                @test read(checkpoint) == before
             finally
                 Base.set_active_project(project)
             end

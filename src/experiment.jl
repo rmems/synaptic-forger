@@ -56,6 +56,12 @@ function _snapshot_batch(batch::SpikeBatch)
     elseif spikes isa AbstractVector
         # Preserve nested columns for model callbacks, including Vector{Any} inputs.
         columns = [v isa AbstractVector ? _detached_window(v) : v for v in spikes]
+        # A comprehension can narrow Any or an abstract element type. A detached
+        # view may also have a new concrete type that the original cannot hold.
+        T = eltype(spikes)
+        if eltype(columns) !== T && all(v -> v isa T, columns)
+            columns = Vector{T}(columns)
+        end
         spikes = _detached_window(spikes, columns)
     end
     times = isnothing(batch.times) ? nothing : copy(batch.times)

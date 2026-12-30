@@ -73,6 +73,14 @@ each BLAS library's build, interface and operation routing. Use the same
 instantiated environment for both commands. Even a formatting change to
 the dependency manifest invalidates the checkpoint. Earlier checkpoints
 without these fields require a fresh run.
+
+Checkpointing rejects local path dependencies in the active manifest except
+the running SynapticDistill checkout, whose Git revision is recorded separately.
+Use a registered release or a pinned Git revision for other packages. Each
+loaded BLAS library must have a readable file so its build can be identified.
+Cache-only system libraries are unsupported. These restrictions apply only
+when checkpointing is enabled.
+
 Resume starts at the next update and regenerates the TSV from checkpoint history.
 Resuming a completed run adds no updates or scores. Use a separate output
 directory for each writer. The checksum detects accidental damage only.
