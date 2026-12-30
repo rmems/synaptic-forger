@@ -95,19 +95,25 @@ end
         @test isdefined(SynapticDistill, :surrogate_exponential)
     end
 
-    @testset "post-transfer ownership docs (#27)" begin
+    @testset "repository migration and package identity (#10)" begin
         root = dirname(@__DIR__)
         readme = read(joinpath(root, "README.md"), String)
         agents = read(joinpath(root, "AGENTS.md"), String)
         project = read(joinpath(root, "Project.toml"), String)
-        @test occursin("https://github.com/rmems/SynapticDistill.jl", readme)
-        @test occursin("https://github.com/rmems/SynapticDistill.jl", agents)
-        @test occursin("https://github.com/rmems/SynapticDistill.jl", project)
-        @test !occursin("https://github.com/Limen-Neural/SynapticDistill.jl", readme)
+        repo = "https://github.com/rmems/synaptic-forger"
+        for doc in (readme, agents, project)
+            @test occursin(repo, doc)
+            @test !occursin(r"https://github.com/(Limen-Neural|rmems)/SynapticDistill\.jl"i, doc)
+        end
+        @test occursin("Pkg.add(url=\"$repo\")", readme)
+        @test occursin("using SynapticDistill", readme)
+        @test Base.PkgId(SynapticDistill).uuid == Base.UUID("c4d8e2f3-9a0b-4c1d-8e5f-2a3b4c5d6e7f")
+        @test occursin("$repo/actions/workflows/ci.yml/badge.svg", readme)
+        @test occursin("https://github.com/Limen-Neural/corpus-ipc/issues/7", readme)
         @test occursin("https://github.com/Limen-Neural/plasticity-lab", readme)
         @test occursin("`rmems/plasticity-lab` does not exist", readme)
         @test !occursin("https://github.com/rmems/plasticity-lab", readme)
-        @test occursin("rmems/SynapticDistill.jl/wiki", readme)
+        @test occursin("$repo/wiki", readme)
         @test !occursin("**Stub**", readme)
         @test occursin("`trace_lambda`", readme)
         @test occursin(":surrogate", readme)
@@ -301,6 +307,35 @@ end
         bad = (logits = randn(Float32, n_out, T + 1),)
         @test_throws DimensionMismatch update_ottt!(model, batch, 1.0f0, bad;
                                                     loss_fn = loss_mat)
+    end
+
+    @testset "e-prop carries the TraceBatch wrapper across ticks" begin
+        model = MockSNN(ones(Float32, 1, 2))
+        first_tick = SpikeBatch(reshape(Float32[1, 0], 2, 1), nothing, nothing)
+        silent_tick = SpikeBatch(zeros(Float32, 2, 1), nothing, nothing)
+        grads, traces = update_eprop!(model, first_tick, 0f0, nothing; trace_lambda=0.5f0)
+        @test traces isa TraceBatch
+        @test traces.traces.eligibility == grads
+        _, continued = update_eprop!(model, silent_tick, 0f0, nothing;
+                                     traces=traces, trace_lambda=0.5f0)
+        @test continued.traces.pre == Float32[0.5, 0]
+    end
+
+    @testset "documented two-channel spike layout" begin
+        expected = Float32[1 0 1; 0 1 0]
+        for spikes in (expected, permutedims(expected), [[1, 0], [0, 1], [1, 0]])
+            batch = SpikeBatch(spikes, nothing, nothing)
+            @test SynapticDistill._spike_matrix(batch, 2) == expected
+        end
+
+        # A time-major callback sees three ticks in rows before e-prop orients the traces.
+        batch = SpikeBatch(permutedims(expected), [0.0, 1.0, 2.0], nothing)
+        @test batch.times isa Vector{Float32}
+        step = (m, b) -> (logits = m.weights * vec(sum(b.spikes; dims=1)),)
+        _, state = train_step!(MockSNN(ones(Float32, 1, 2)), batch, o -> sum(o.logits);
+                               forward_fn=step, rule=:eprop, trace_lambda=0.0f0)
+        @test state.loss == 3.0f0
+        @test state.traces.traces.pre == expected[:, end]
     end
 
     @testset "ambiguous square spike layout is rejected" begin
