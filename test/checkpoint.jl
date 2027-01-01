@@ -211,10 +211,32 @@ function check_resume(config, dir)
         @test read(metrics) == full_metrics
     end
 
+    @testset "decimal Float32 settings survive TOML resume" begin
+        config("learning_rate" => 0.1, "trace_lambda" => 0.95, "eval_interval" => 1)
+        full = SeededCPU.run_fixture(path)
+        scores = Any[]
+        SeededCPU.run_fixture(path; stop_after = 5, on_checkpoint = x -> push!(scores, x.scores))
+        @test length(scores) == 5
+        saved = TOML.parsefile(checkpoint)["manifest"]["config"]
+        @test saved["learning_rate"] === Float64(0.1f0)
+        @test saved["trace_lambda"] === Float64(0.95f0)
+        resumed = SeededCPU.run_fixture(path; resume = true)
+        @test resumed.history == full.history
+        @test resumed.model.weights == full.model.weights
+        config()
+    end
+
     @testset "source revision through a linked Git directory" begin
         root = pkgdir(SynapticDistill)
         checkout = mkdir(joinpath(dir, "checkout with spaces"))
         @test SynapticDistill._source_revision(checkout) == "unknown"
+        rule = joinpath(mkpath(joinpath(checkout, "src", "rules")), "eprop.jl")
+        write(rule, "step() = 1")
+        digest = SynapticDistill._source_digest(checkout)
+        write(rule, "step() = 2")
+        @test SynapticDistill._source_digest(checkout) != digest
+        write(rule, "step() = 1")
+        @test SynapticDistill._source_digest(checkout) == digest
         if ispath(joinpath(root, ".git"))
             LibGit2.with(LibGit2.GitRepo(root)) do repo
                 write(joinpath(checkout, ".git"), "gitdir: ", LibGit2.gitdir(repo), "\n")
@@ -226,6 +248,9 @@ function check_resume(config, dir)
     @testset "active numerical environment" begin
         SeededCPU.run_fixture(path; stop_after = 5)
         manifest = TOML.parsefile(checkpoint)["manifest"]
+        @test manifest["source_sha256"] == SynapticDistill._source_digest()
+        @test manifest["cpu_name"] == Sys.CPU_NAME
+        @test manifest["cpu_models"] == sort!(unique([strip(c.model) for c in Sys.cpu_info()]))
         @test !isempty(manifest["blas"])
         libraries = BLAS.get_config().loaded_libs
         @test length(manifest["blas"]) == length(libraries)
@@ -288,6 +313,9 @@ function check_resume(config, dir)
         for change in (d -> d["version"] = 2, d -> delete!(d, "pre"),
                        d -> d["next_window"] = 1, d -> d["weights"] = [Inf, 0.0],
                        d -> d["history"][2]["accuracy"] = 0.25, d -> d["pre"][1] = -1.25,
+                       d -> d["manifest"]["source_sha256"] = repeat("0", 64),
+                       d -> d["manifest"]["cpu_name"] = "different-cpu",
+                       d -> d["manifest"]["cpu_models"] = ["different-model"],
                        d -> d["manifest"]["blas"][1]["build_sha256"] = repeat("0", 64),
                        d -> pop!(d["history"]), d -> d["manifest"]["shape"] = [2, 1])
             doc = TOML.parse(original)

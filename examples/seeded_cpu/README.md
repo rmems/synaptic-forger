@@ -75,7 +75,13 @@ the dependency manifest invalidates the checkpoint. Earlier checkpoints
 without these fields require a fresh run.
 
 Checkpointing rejects local path dependencies in the active manifest except
-the running SynapticDistill checkout, whose Git revision is recorded separately.
+the running SynapticDistill checkout. Resume checks its Git revision and a
+digest of relative paths and file bytes for every Julia file under `src/`.
+It also checks Julia's CPU name and the set of reported CPU model names.
+These checks detect source edits and host differences without guaranteeing
+identical behavior across machines. Restart Julia after editing source.
+The manifest stores the effective Float32 learning rate and trace decay
+widened exactly to Float64 for TOML comparison.
 Use a registered release or a pinned Git revision for other packages. Each
 loaded BLAS library must have a readable file so its build can be identified.
 Cache-only system libraries are unsupported. These restrictions apply only

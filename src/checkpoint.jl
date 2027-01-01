@@ -12,6 +12,26 @@ function _source_revision(root = dirname(@__DIR__))
     end
 end
 
+# HEAD alone misses uncommitted edits and is unavailable in source archives.
+function _source_digest(root = pkgdir(@__MODULE__))
+    src = joinpath(root, "src")
+    files = String[]
+    for (dir, dirs, names) in walkdir(src)
+        any(d -> islink(joinpath(dir, d)), dirs) &&
+            throw(ArgumentError("checkpointing cannot pin linked source directories"))
+        for name in names
+            endswith(name, ".jl") && push!(files, relpath(joinpath(dir, name), src))
+        end
+    end
+    isempty(files) && throw(ArgumentError("checkpointing requires package sources"))
+    io = IOBuffer()
+    for file in sort!(files)
+        # NUL cannot occur in a path. Each file digest has a fixed width.
+        print(io, file, '\0', _file_digest(joinpath(src, file)))
+    end
+    return _digest(take!(io))
+end
+
 function _split_digest(sessions, split)
     io = IOBuffer()
     for session in sessions
@@ -71,10 +91,14 @@ function _run_manifest(cfg, sessions, weights, rng, checkpoint_id)
                   "reset" => i == 1 || cfg["reset_policy"] == "batch")
              for s in sessions if s.split == cfg["train_split"]
              for i in 1:length(s.batches)]
+    # Store the exact effective Float32 values in TOML's parsed float type.
+    config = merge(cfg, Dict(k => Float64(cfg[k]) for k in ("learning_rate", "trace_lambda")))
     return Dict{String,Any}(
-        "config" => cfg, "callbacks" => checkpoint_id,
+        "config" => config, "callbacks" => checkpoint_id,
         "julia" => string(VERSION), "platform" => Sys.MACHINE, "threads" => Threads.nthreads(),
-        "source_revision" => _source_revision(), "zygote" => string(pkgversion(Zygote)),
+        "cpu_name" => Sys.CPU_NAME, "cpu_models" => sort!(unique([strip(c.model) for c in Sys.cpu_info()])),
+        "source_revision" => _source_revision(), "source_sha256" => _source_digest(),
+        "zygote" => string(pkgversion(Zygote)),
         "blas_threads" => BLAS.get_num_threads(), "blas" => _blas_identity(),
         "manifest_sha256" => _dependency_digest(),
         "dataset_sha256" => _file_digest(cfg["data"]),
