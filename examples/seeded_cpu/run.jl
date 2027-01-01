@@ -33,16 +33,30 @@ end
 # Signed targets put the spike threshold at zero.
 loss(output, targets) = sum(abs2, output.logits .- (2f0 .* targets .- 1f0))
 
-function run_fixture(path; on_checkpoint = nothing)
+function run_fixture(path; on_checkpoint = nothing, stop_after = nothing, resume = false)
     run_experiment(path; load_data = load_pulses, init_model = init_readout,
-                   model_step = rate_step, loss_fn = loss, on_checkpoint)
+                   model_step = rate_step, loss_fn = loss, checkpoint_id = "pulse-readout-v1",
+                   on_checkpoint, stop_after, resume)
+end
+
+function main(args)
+    if length(args) == 1
+        result = run_fixture(args[1])
+    elseif length(args) == 2 && args[2] == "--resume"
+        result = run_fixture(args[1]; resume = true)
+    elseif length(args) == 3 && args[2] == "--stop-after"
+        result = run_fixture(args[1]; stop_after = parse(Int, args[3]))
+    else
+        throw(ArgumentError("usage: run.jl CONFIG [--stop-after K | --resume]"))
+    end
+    println("Baseline ", first(result.history))
+    println("Last evaluation ", last(result.history))
+    println("Weights  ", result.model.weights)
+    return result
 end
 
 end
 
 if abspath(PROGRAM_FILE) == @__FILE__
-    result = SeededCPU.run_fixture(only(ARGS))
-    println("Baseline ", first(result.history))
-    println("Final    ", last(result.history))
-    println("Weights  ", result.model.weights)
+    SeededCPU.main(ARGS)
 end

@@ -8,8 +8,11 @@ Works with pure SNNs or hybrid teacher-student systems.
 """
 module SynapticDistill
 
+import LibGit2
+using Libdl: dlopen, dlpath, dlsym
 using LinearAlgebra
-using Random: Xoshiro
+using Random: Xoshiro, getstate
+using SHA: sha256
 using TOML
 using Statistics
 using MLUtils
@@ -37,6 +40,7 @@ export to_q88, q88_to_float, q88_hex, read_q88_mem, export_q88_mem
 include("training.jl")
 export ModelStep, train_step!
 
+include("checkpoint.jl")
 include("experiment.jl")
 export run_experiment, score_frozen
 
