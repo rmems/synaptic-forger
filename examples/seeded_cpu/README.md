@@ -82,10 +82,13 @@ These checks detect source edits and host differences without guaranteeing
 identical behavior across machines. Restart Julia after editing source.
 The manifest stores the effective Float32 learning rate and trace decay
 widened exactly to Float64 for TOML comparison.
-Use a registered release or a pinned Git revision for other packages. Each
-loaded BLAS library must have a readable file so its build can be identified.
-Cache-only system libraries are unsupported. These restrictions apply only
-when checkpointing is enabled.
+Use a registered release or a pinned Git revision for other packages.
+Checkpointing hashes the file for each loaded BLAS library. On macOS, a
+system library available only in the dyld shared cache is identified by its
+loader path and the active cache UUID. A cache rebuild can invalidate a
+checkpoint even when the library itself did not change. If the system cannot
+confirm cache membership and supply the UUID, checkpointing requires a
+readable library file.
 
 Resume starts at the next update and regenerates the TSV from checkpoint history.
 Resuming a completed run adds no updates or scores. Use a separate output

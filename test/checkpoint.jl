@@ -256,7 +256,12 @@ function check_resume(config, dir)
         @test length(manifest["blas"]) == length(libraries)
         for (record, lib) in zip(manifest["blas"], libraries)
             @test record["library"] == basename(lib.libname)
-            @test record["build_sha256"] == bytes2hex(sha256(read(dlpath(lib.handle))))
+            image = dlpath(lib.handle)
+            if Sys.isapple() && !isfile(image)
+                @test record["build_sha256"] == SynapticDistill._dyld_cache_digest(image)
+            else
+                @test record["build_sha256"] == bytes2hex(sha256(read(image)))
+            end
         end
         # Simulate a loader-reported library name without a readable on-disk image.
         @test_throws "readable BLAS library file for TestBLAS" SynapticDistill._blas_build_digest(

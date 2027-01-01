@@ -44,7 +44,27 @@ function _split_digest(sessions, split)
     return _digest(take!(io))
 end
 
+# Cache-only system images have no file to hash. A path identifies one image
+# within a specific dyld shared cache. Never accept a path alone as a build ID.
+function _dyld_cache_digest(path)
+    Sys.isapple() && isabspath(path) || return nothing
+    return dlopen("/usr/lib/libSystem.B.dylib") do system
+        contains_path = dlsym(system, :_dyld_shared_cache_contains_path; throw_error = false)
+        cache_uuid = dlsym(system, :_dyld_get_shared_cache_uuid; throw_error = false)
+        # The UUID SPI may be absent on a different system release.
+        (isnothing(contains_path) || isnothing(cache_uuid)) && return nothing
+        ccall(contains_path, Bool, (Cstring,), path) || return nothing
+        uuid = zeros(UInt8, 16)
+        ccall(cache_uuid, Bool, (Ptr{UInt8},), uuid) || return nothing
+        return _digest("dyld-cache-v1\0" * bytes2hex(uuid) * "\0" * path)
+    end
+end
+
 function _blas_build_digest(library, path)
+    if Sys.isapple() && !isfile(path)
+        digest = _dyld_cache_digest(path)
+        isnothing(digest) || return digest
+    end
     try
         return _file_digest(path)
     catch err

@@ -9,7 +9,7 @@ Works with pure SNNs or hybrid teacher-student systems.
 module SynapticDistill
 
 import LibGit2
-using Libdl: dlpath
+using Libdl: dlopen, dlpath, dlsym
 using LinearAlgebra
 using Random: Xoshiro, getstate
 using SHA: sha256
